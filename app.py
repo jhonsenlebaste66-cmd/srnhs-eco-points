@@ -31,7 +31,6 @@ h1, h2, h3 {
 .stButton > button:hover {
     background-color: #116B38;
     color: white;
-    border-color: #116B38;
 }
 section[data-testid="stSidebar"] {
     background-color: #F0FFF4;
@@ -39,7 +38,7 @@ section[data-testid="stSidebar"] {
 </style>
 """, unsafe_allow_html=True)
 
-# ADMIN PASSWORD: Set in Streamlit Cloud Secrets
+# ADMIN PASSWORD: Configure in Streamlit Cloud Secrets
 ADMIN_PASSWORD = st.secrets.get("ADMIN_PASSWORD", "")
 
 DB_NAME = "eco_points.db"
@@ -49,7 +48,7 @@ RATES = {
     "Papers": 3
 }
 
-# OFFICIAL 21 SECTION QR IDENTIFIERS
+# OFFICIAL SECTION QR IDENTIFIERS
 SECTIONS = {
     "SEC-7-CLARK": "7-Clark",
     "SEC-7-CYBERNAUTS": "7-Cybernauts",
@@ -74,8 +73,10 @@ SECTIONS = {
     "SEC-SH-FACULTY": "SH-Faculty"
 }
 
+
 def connect_db():
     return sqlite3.connect(DB_NAME)
+
 
 def setup_database():
     with connect_db() as conn:
@@ -93,6 +94,18 @@ def setup_database():
         )
         """)
 
+        conn.execute("""
+        CREATE TABLE IF NOT EXISTS transaction_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            transaction_id TEXT,
+            action TEXT,
+            old_details TEXT,
+            new_details TEXT,
+            changed_at TEXT
+        )
+        """)
+
+
 def decode_section(value):
     if not value:
         return None
@@ -106,6 +119,7 @@ def decode_section(value):
             return section_id
 
     return None
+
 
 def save_transaction(tx):
     with connect_db() as conn:
@@ -124,6 +138,7 @@ def save_transaction(tx):
             "Verified"
         ))
 
+
 def clear_transaction():
     for key in [
         "section_id", "section",
@@ -133,10 +148,37 @@ def clear_transaction():
 
     st.session_state.page = "Scanner"
 
+
+def get_transactions():
+    with connect_db() as conn:
+        return conn.execute("""
+        SELECT transaction_id, section_name, category,
+               material, quantity, points, created_at, status
+        FROM transactions
+        ORDER BY created_at DESC
+        """).fetchall()
+
+
+def log_history(tx_id, action, old_details, new_details):
+    with connect_db() as conn:
+        conn.execute("""
+        INSERT INTO transaction_history
+        (transaction_id, action, old_details, new_details, changed_at)
+        VALUES (?, ?, ?, ?, ?)
+        """, (
+            tx_id,
+            action,
+            old_details,
+            new_details,
+            datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        ))
+
+
 setup_database()
 
 if "page" not in st.session_state:
     st.session_state.page = "Scanner"
+
 
 # SIDEBAR
 with st.sidebar:
@@ -155,8 +197,10 @@ with st.sidebar:
     st.write("Plastic Bottles: 5 points/kg")
     st.write("Papers: 3 points/kg")
 
+
 st.title("♻️ SRNHS ECO POINTS")
 st.caption("QR Code-Based Incentives System for Recyclables")
+
 
 # QR SCANNER
 if st.session_state.page == "Scanner":
@@ -182,25 +226,17 @@ if st.session_state.page == "Scanner":
             st.session_state.page = "Welcome"
             st.rerun()
         else:
-            st.error(
-                "This QR code is not recognized. "
-                "Please use an official SRNHS section QR code."
-            )
+            st.error("This QR code is not recognized.")
 
     st.divider()
     st.subheader("Camera Not Working?")
-    st.info(
-        "Use Chrome, allow camera permission, "
-        "and make sure the app uses HTTPS."
-    )
+    st.info("Use Chrome, allow camera permission, and make sure the app uses HTTPS.")
+
 
 # WELCOME PAGE
 elif st.session_state.page == "Welcome":
 
-    st.title(
-        f"WELCOME, {st.session_state.section.upper()}!"
-    )
-
+    st.title(f"WELCOME, {st.session_state.section.upper()}!")
     st.write("Welcome to the SRNHS ECO POINTS Recycling System.")
 
     if st.button("Continue", type="primary", use_container_width=True):
@@ -211,16 +247,14 @@ elif st.session_state.page == "Welcome":
         clear_transaction()
         st.rerun()
 
+
 # EXCHANGE FORM
 elif st.session_state.page == "Exchange":
 
     st.header("Exchange Form")
     st.write(f"Section: **{st.session_state.section}**")
 
-    category = st.selectbox(
-        "Category",
-        ["Recyclables"]
-    )
+    category = st.selectbox("Category", ["Recyclables"])
 
     material = st.selectbox(
         "Select Material",
@@ -235,11 +269,9 @@ elif st.session_state.page == "Exchange":
     )
 
     points = int(round(quantity * RATES[material]))
-
     st.metric("Estimated Eco Points", points)
 
     if st.button("Review Transaction", type="primary", use_container_width=True):
-
         st.session_state.pending_tx = {
             "id": uuid.uuid4().hex[:12].upper(),
             "section_id": st.session_state.section_id,
@@ -258,22 +290,19 @@ elif st.session_state.page == "Exchange":
         clear_transaction()
         st.rerun()
 
+
 # REVIEW AND VERIFICATION
 elif st.session_state.page == "Review":
 
     st.header("Review Transaction")
-
     tx = st.session_state.pending_tx
 
     st.write("Please review all transaction details.")
 
     st.table({
         "Details": [
-            "Section",
-            "Category",
-            "Material",
-            "Quantity",
-            "Points Earned"
+            "Section", "Category", "Material",
+            "Quantity", "Points Earned"
         ],
         "Information": [
             tx["section"],
@@ -291,47 +320,35 @@ elif st.session_state.page == "Review":
         type="password"
     )
 
-    if st.button(
-        "Verified Transaction",
-        type="primary",
-        use_container_width=True
-    ):
+    if st.button("Verified Transaction", type="primary", use_container_width=True):
 
         if not ADMIN_PASSWORD:
             st.error("The administrator password is not configured.")
 
         elif password == ADMIN_PASSWORD:
-
             try:
                 save_transaction(tx)
                 st.session_state.page = "Receipt"
                 st.rerun()
-
             except sqlite3.IntegrityError:
                 st.error("This transaction has already been recorded.")
-
             except Exception:
                 st.error("Unable to save transaction. Please try again.")
-
         else:
-            st.error(
-                "Incorrect administrator password. "
-                "The transaction was not recorded."
-            )
+            st.error("Incorrect administrator password. Transaction not recorded.")
 
     if st.button("Back to Edit Form", use_container_width=True):
         st.session_state.page = "Exchange"
         st.rerun()
 
+
 # RECEIPT
 elif st.session_state.page == "Receipt":
 
     st.header("Transaction Receipt")
-
     tx = st.session_state.pending_tx
 
     st.success("Transaction Successfully Verified!")
-
     st.write(f"**Transaction Code:** {tx['id']}")
     st.write(f"**Section:** {tx['section']}")
     st.write(f"**Category:** {tx['category']}")
@@ -342,13 +359,10 @@ elif st.session_state.page == "Receipt":
 
     st.divider()
 
-    if st.button(
-        "Scan Next Section QR",
-        type="primary",
-        use_container_width=True
-    ):
+    if st.button("Scan Next Section QR", type="primary", use_container_width=True):
         clear_transaction()
         st.rerun()
+
 
 # ADMIN DASHBOARD
 elif st.session_state.page == "Admin":
@@ -361,24 +375,23 @@ elif st.session_state.page == "Admin":
         key="dashboard_password"
     )
 
-    if admin_password and admin_password == ADMIN_PASSWORD:
+    if not ADMIN_PASSWORD:
+        st.error("Admin password is not configured in Streamlit Secrets.")
 
-        with connect_db() as conn:
-            rows = conn.execute("""
-            SELECT transaction_id, section_name, category,
-                   material, quantity, points, created_at, status
-            FROM transactions
-            ORDER BY created_at DESC
-            """).fetchall()
+    elif admin_password == ADMIN_PASSWORD:
 
+        st.success("Admin access granted!")
+
+        rows = get_transactions()
+
+        # POINTS PER SECTION
         st.subheader("Points Per Section")
 
-        totals = {
-            name: 0 for name in SECTIONS.values()
-        }
+        totals = {name: 0 for name in SECTIONS.values()}
 
         for row in rows:
-            totals[row[1]] += row[5]
+            if row[1] in totals:
+                totals[row[1]] += row[5]
 
         st.dataframe(
             [
@@ -389,6 +402,7 @@ elif st.session_state.page == "Admin":
             hide_index=True
         )
 
+        # TRANSACTION HISTORY
         st.subheader("Transaction History")
 
         if rows:
@@ -412,8 +426,152 @@ elif st.session_state.page == "Admin":
         else:
             st.info("No transactions recorded yet.")
 
+        st.divider()
+
+        # EDIT TRANSACTION
+        st.subheader("Edit Transaction")
+
+        if rows:
+            transaction_codes = [r[0] for r in rows]
+
+            selected_code = st.selectbox(
+                "Select Transaction Code",
+                transaction_codes
+            )
+
+            selected_tx = next(
+                r for r in rows if r[0] == selected_code
+            )
+
+            st.write(f"Section: **{selected_tx[1]}**")
+            st.write(f"Material: **{selected_tx[3]}**")
+
+            with st.form("edit_transaction_form"):
+
+                new_quantity = st.number_input(
+                    "Edit Quantity (kg)",
+                    min_value=0.1,
+                    value=float(selected_tx[4]),
+                    step=0.1
+                )
+
+                new_points = st.number_input(
+                    "Edit Points",
+                    min_value=0,
+                    value=int(selected_tx[5]),
+                    step=1
+                )
+
+                save_changes = st.form_submit_button("Save Changes")
+
+                if save_changes:
+                    old_details = (
+                        f"Quantity: {selected_tx[4]} kg; "
+                        f"Points: {selected_tx[5]}"
+                    )
+
+                    new_details = (
+                        f"Quantity: {new_quantity} kg; "
+                        f"Points: {new_points}"
+                    )
+
+                    with connect_db() as conn:
+                        conn.execute("""
+                        UPDATE transactions
+                        SET quantity = ?, points = ?
+                        WHERE transaction_id = ?
+                        """, (
+                            new_quantity,
+                            new_points,
+                            selected_code
+                        ))
+
+                    log_history(
+                        selected_code,
+                        "EDIT",
+                        old_details,
+                        new_details
+                    )
+
+                    st.success("Transaction updated successfully!")
+                    st.rerun()
+
+            # DELETE TRANSACTION
+            st.divider()
+            st.subheader("Delete Transaction")
+
+            st.warning("Deleting a transaction will remove it from the section's point totals.")
+
+            with st.form("delete_transaction_form"):
+
+                confirm_delete = st.checkbox(
+                    "I confirm that I want to delete this transaction."
+                )
+
+                delete_button = st.form_submit_button("Delete Transaction")
+
+                if delete_button:
+                    if confirm_delete:
+
+                        old_details = (
+                            f"Section: {selected_tx[1]}; "
+                            f"Material: {selected_tx[3]}; "
+                            f"Quantity: {selected_tx[4]} kg; "
+                            f"Points: {selected_tx[5]}"
+                        )
+
+                        with connect_db() as conn:
+                            conn.execute("""
+                            DELETE FROM transactions
+                            WHERE transaction_id = ?
+                            """, (selected_code,))
+
+                        log_history(
+                            selected_code,
+                            "DELETE",
+                            old_details,
+                            "Transaction deleted"
+                        )
+
+                        st.success("Transaction deleted successfully!")
+                        st.rerun()
+
+                    else:
+                        st.error("Please confirm before deleting.")
+
+        # CHANGE HISTORY
+        st.divider()
+        st.subheader("Transaction Change History")
+
+        with connect_db() as conn:
+            history = conn.execute("""
+            SELECT transaction_id, action, old_details,
+                   new_details, changed_at
+            FROM transaction_history
+            ORDER BY id DESC
+            """).fetchall()
+
+        if history:
+            st.dataframe(
+                [
+                    {
+                        "Transaction Code": h[0],
+                        "Action": h[1],
+                        "Previous Details": h[2],
+                        "Updated Details": h[3],
+                        "Date Changed": h[4]
+                    }
+                    for h in history
+                ],
+                use_container_width=True,
+                hide_index=True
+            )
+        else:
+            st.info("No changes have been recorded.")
+
     elif admin_password:
         st.error("Incorrect administrator password.")
+
 
 st.divider()
 st.caption("SRNHS ECO POINTS | Recycle Today, Earn Tomorrow!")
@@ -421,3 +579,4 @@ st.caption(
     "Important: Streamlit Cloud local database storage may reset. "
     "Use a persistent hosted database for permanent school records."
 )
+
